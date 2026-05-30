@@ -1,6 +1,7 @@
 from __future__ import annotations
 from structures import MAX_ACTIONS
 
+# Falls back to a no-op if inference.py is not yet available.
 try:
     from inference import forward_chain as _forward_chain
     def _run_inference(kb: list, mystery: dict) -> list:
@@ -65,9 +66,11 @@ def _do_examine(
     kb:        list,
 ) -> tuple[list, str]:
     """
-    Reveal objective evidence at a location for a given time slot.
+    Reveal subtle physical clues at a location for a given time slot.
     Reads from mystery["ground_truth"], which is always factual.
-    Adds seen_at and has_weapon facts, then runs inference.
+    Adds seen_at and has_weapon facts to the KB, but the message shown
+    to the player uses indirect language so suspects are not named outright
+    and the weapon is not directly revealed.
     """
     if location not in mystery["locations"]:
         valid = ", ".join(mystery["locations"])
@@ -80,36 +83,52 @@ def _do_examine(
     new_kb = list(kb)
     findings = []
     weapon_holder = mystery["weapon_holder"].get(time_slot)
+    murder_location = mystery["murder_location"]
+    murder_time     = mystery["murder_time"]
+    weapon_name     = mystery["weapon"]
 
     for suspect in mystery["suspects"]:
         if mystery["ground_truth"][suspect][time_slot] != location:
             continue
 
+        # Add the objective fact to the KB silently.
         seen_fact = (suspect, time_slot, "seen_at", location)
         if seen_fact not in new_kb:
             new_kb.append(seen_fact)
 
-        line = f"  • {suspect} was here."
+        # Build a subtle clue line — no name, no direct weapon reveal.
+        initials = suspect[0] + "."
+        findings.append(f"  • Footprints matching someone with initials {initials} were found here.")
 
+        # Weapon clue: only add KB fact + vague hint, never name the weapon.
         if weapon_holder == suspect:
-            weapon_name = mystery["weapon"]
             weapon_fact = (suspect, time_slot, "has_weapon", weapon_name)
             if weapon_fact not in new_kb:
                 new_kb.append(weapon_fact)
-            line += f" (Carrying the {weapon_name}!)"
 
-        findings.append(line)
+            # Hint strength depends on proximity to the crime.
+            if location == murder_location and time_slot == murder_time:
+                findings.append(
+                    f"  • A distinctive object was left behind — "
+                    f"it matches the description of the murder weapon."
+                )
+            else:
+                findings.append(
+                    f"  • An unusual object was spotted nearby. "
+                    f"Its connection to the case is unclear."
+                )
 
     new_kb = _run_inference(new_kb, mystery)
 
     if findings:
         return new_kb, (
-            f"[Examine] Physical evidence — {location} at {time_slot}:\n"
+            f"[Examine] Evidence from the {location} at {time_slot}:\n"
             + "\n".join(findings)
         )
 
     return new_kb, (
-        f"[Examine] {location} at {time_slot}: No physical evidence found."
+        f"[Examine] {location} at {time_slot}: "
+        f"You search carefully but find nothing of note."
     )
 
 
