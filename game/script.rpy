@@ -1,20 +1,18 @@
 # =============================================================================
 # script.rpy — THE ALIBI (Ren'Py front-end)
-# Wires team Python modules (structures, mystery_generator, inference,
-# game_logic) into a Ren'Py visual-novel UI.
-#
-# The Python modules live in game/python-packages/ and are imported below.
+# Changes vs original:
+#   • 15-minute countdown timer (timer_end stores deadline as epoch time)
+#   • One-strike accusation: wrong guess = instant game over (in game_logic.py)
 # =============================================================================
 
-# ---------- Make python-packages/ importable ---------------------------------
 init python early:
     import sys, os
     _pkg = os.path.join(renpy.config.gamedir, "python-packages")
     if _pkg not in sys.path:
         sys.path.insert(0, _pkg)
 
-# ---------- Pull in the team modules -----------------------------------------
 init python:
+    import time as _time
     import structures
     import mystery_generator
     import inference
@@ -22,7 +20,9 @@ init python:
 
     from structures import SUSPECTS, LOCATIONS, TIME_SLOTS, WEAPONS, MAX_ACTIONS
 
-    # --- Asset lookup tables (keyed exactly to the shared constants) ---------
+    # ── Timer constant ───────────────────────────────────────────────────────
+    TIMER_SECONDS = 15 * 60   # 15 minutes
+
     SUSPECT_SPRITES = {
         "Ana":  "images/sprites/ana.png",
         "Ben":  "images/sprites/ben.png",
@@ -45,15 +45,15 @@ init python:
         "Wrench":      "images/items/weapon_wrench.png",
     }
 
-    # --- One-shot mystery + state holders kept on the store -----------------
     def start_new_case():
         store.mystery        = mystery_generator.generate_mystery()
         store.knowledge_base = list(structures.INITIAL_KNOWLEDGE_BASE)
         store.game_state     = game_logic.new_game_state()
         store.last_message   = "A murder has occurred. Question suspects and examine rooms to find the killer."
+        # Start the 15-minute countdown
+        store.timer_end      = _time.time() + TIMER_SECONDS
 
     def do_action(action, subject, time_slot=None):
-        """Route a UI action through game_logic and refresh store vars."""
         gs, kb, msg = game_logic.handle_action(
             action, subject, time_slot,
             store.mystery, store.knowledge_base, store.game_state,
@@ -62,7 +62,21 @@ init python:
         store.knowledge_base = kb
         store.last_message   = msg
 
-    # --- Pretty-printer for the notebook screen ------------------------------
+    def seconds_left():
+        """Return remaining seconds (clamped to 0)."""
+        return max(0, int(store.timer_end - _time.time()))
+
+    def timer_display():
+        """
+        Returns (mm:ss string, is_urgent).
+        is_urgent is True when ≤ 2 minutes remain.
+        """
+        secs  = seconds_left()
+        mins  = secs // 60
+        secs  = secs % 60
+        label = "{:02d}:{:02d}".format(mins, secs)
+        return label, (mins < 2)
+
     def kb_summary():
         if not store.knowledge_base:
             return "(No clues yet. Interview suspects or examine locations.)"
@@ -82,25 +96,26 @@ init python:
         return "\n".join(sorted(lines))
 
 
-# ---------- Default vars so save/load + rollback work -----------------------
+# ── Defaults so save/load + rollback work ────────────────────────────────────
 default mystery        = None
 default knowledge_base = []
 default game_state     = None
 default last_message   = ""
+default timer_end      = 0.0
 
 
-# ---------- Image declarations so Ren'Py can `scene` / `show` by name -------
+# ── Image declarations ───────────────────────────────────────────────────────
 image bg kitchen = im.Scale("images/bg/bg_kitchen.webp", 1920, 1080)
-image bg library = im.Scale("images/bg/bg_library.jpg", 1920, 1080)
-image bg study   = im.Scale("images/bg/bg_study.webp", 1920, 1080)
+image bg library = im.Scale("images/bg/bg_library.jpg",  1920, 1080)
+image bg study   = im.Scale("images/bg/bg_study.webp",   1920, 1080)
 image bg hallway = im.Scale("images/bg/bg_hallway.webp", 1920, 1080)
-image bg garden  = im.Scale("images/bg/bg_garden.webp", 1920, 1080)
+image bg garden  = im.Scale("images/bg/bg_garden.webp",  1920, 1080)
 image bg mansion = Movie(play="gui/The_Alibi.webm", loop=True, size=(1920, 1080))
 
 
-# ---------- Characters (used for intro / outro narration) -------------------
-define narrator = Character(None, kind=nvl, what_color="#f5e9c8", what_xalign=0.5, window_xalign=0.5, window_yalign=0.7)
-define inspector = Character("Inspector", color="#c9a84c", what_xalign=0.5, what_yalign=0.5, window_xalign=0.5, window_yalign=0.7)
+# ── Characters ───────────────────────────────────────────────────────────────
+define narrator   = Character(None, kind=nvl, what_color="#f5e9c8", what_xalign=0.5, window_xalign=0.5, window_yalign=0.7)
+define inspector  = Character("Inspector", color="#c9a84c", what_xalign=0.5, what_yalign=0.5, window_xalign=0.5, window_yalign=0.7)
 
 
 # =============================================================================
@@ -115,8 +130,9 @@ label start:
 
     inspector "A guest has been found dead in this house."
     inspector "Five suspects. Four hours. One killer."
-    inspector "You have {color=#e85d3a}[structures.MAX_ACTIONS]{/color} actions before the trail goes cold."
+    inspector "You have {color=#e85d3a}[structures.MAX_ACTIONS]{/color} actions and {color=#e85d3a}15 minutes{/color} before the trail goes cold."
     inspector "Question them. Search the rooms. When you're certain — make the accusation."
+    inspector "{color=#e85d3a}Warning:{/color} one wrong accusation closes the case permanently."
 
     hide title_logo
     with dissolve
@@ -131,10 +147,17 @@ label investigation_loop:
     $ renpy.show("bg " + _loc)
     with dissolve
 
+    # ── Timer expiry check before every player action ────────────────────────
+    $ _secs = seconds_left()
+    if _secs <= 0:
+        $ game_state["game_over"] = True
+        $ game_state["won"]       = False
+        $ last_message = "{b}{color=#e05c5c}⏰  TIME'S UP — 15 minutes have elapsed.{/color}{/b}\n{color=#9e9488}The killer used the confusion to slip away undetected.{/color}"
+        inspector "[last_message]"
+        jump game_end
+
     call screen investigation_hud
 
-
-    # The screen returns ("action_name", subject, time_slot) or ("accuse", who, None)
     $ _result = _return
     if _result is None:
         jump game_end
@@ -159,7 +182,7 @@ label game_end:
         inspector "The murderer was {color=#c9a84c}[mystery['murderer']]{/color}, in the {color=#c9a84c}[mystery['murder_location']]{/color} at {color=#c9a84c}[mystery['murder_time']]{/color} with the {color=#c9a84c}[mystery['weapon']]{/color}."
         inspector "Justice — for tonight."
     else:
-        inspector "The wrong name. The wrong night."
+        inspector "The wrong call. The wrong night."
         inspector "The killer was {color=#e85d3a}[mystery['murderer']]{/color} — and they've walked out the front door."
         inspector "Case unsolved."
 
