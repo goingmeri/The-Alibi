@@ -1,6 +1,7 @@
 from __future__ import annotations
 from structures import MAX_ACTIONS
 
+# Falls back to a no-op if inference.py is not yet available.
 try:
     from inference import forward_chain as _forward_chain
     def _run_inference(kb: list, mystery: dict) -> list:
