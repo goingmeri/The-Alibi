@@ -236,3 +236,4 @@ def handle_action(action, subject, time_slot, mystery, knowledge_base, game_stat
 def handle_accusation(accused, mystery, game_state):
     gs, message = _do_accuse(accused, mystery, dict(game_state))
     return gs, message
+# new python-package
