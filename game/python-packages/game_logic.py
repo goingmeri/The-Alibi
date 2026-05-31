@@ -140,11 +140,10 @@ def _do_examine(
         if seen_fact not in new_kb:
             new_kb.append(seen_fact)
 
-        initials = suspect[0] + "."
+        # Footprints clue — no initials revealed
         findings.append(
             _c("  👣  ", _C_BLUE) +
-            _c(f"Footprints found — initials suggest ", _C_WHITE) +
-            _b(_c(initials, _C_BLUE))
+            _c("Footprints found — someone was here.", _C_WHITE)
         )
 
         if weapon_holder == suspect:
